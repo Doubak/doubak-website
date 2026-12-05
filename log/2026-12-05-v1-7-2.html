@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>v1.7.2：截断长广播全文抓取与站点渲染修复 —— 开发日志</title>
+<meta name="description" content="已登录视角自动抓回被豆瓣截断的 personal topic 长广播全文与内嵌图，合并进 broadcasts.ndjson 且防修订乒乓，消除站点不存在日记文件的死链。">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/assets/logos/doubak-icon-small.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/logos/icon-180.png">
+<link rel="canonical" href="https://doubak.com/log/2026-12-05-v1-7-2.html">
+<link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <img class="brand-mark" src="/assets/logos/doubak-icon-mid.svg" width="24" height="24" alt="">
+      豆备 <span class="en">DOUBAK</span>
+    </a>
+    <nav class="site-nav">
+      <a href="/">首页</a>
+      <a href="/how/">怎么用</a>
+      <a href="https://sample.doubak.com">样张</a>
+      <a href="/log/" aria-current="page">开发日志</a>
+      <a href="https://github.com/Doubak/doubak-data-specs/blob/main/bundle/v1/SPEC.md">数据格式</a>
+      <a href="https://github.com/Doubak">GitHub</a>
+      <a class="to-douban" href="https://www.douban.com/"
+         title="网址是不是输错了？点这里去真正的豆瓣 douban.com">去豆瓣</a>
+    </nav>
+  </div>
+</header>
+
+<main class="post">
+  <div class="wrap">
+    <a class="back-link" href="/log/">← 开发日志</a>
+
+    <div class="post-head">
+      <time datetime="2026-12-05">2026-12-05</time>
+      <h1>v1.7.2：截断长广播全文抓取与站点渲染修复</h1>
+      <p class="summary">已登录视角自动抓回被豆瓣截断的 personal topic 长广播全文与内嵌图，合并进 broadcasts.ndjson 且防修订乒乓，消除站点不存在日记文件的死链。</p>
+    </div>
+
+    <div class="post-body">
+      <p><a href="https://github.com/Doubak/doubak-extension/releases/tag/v1.7.2">v1.7.2 已发布到 GitHub Release</a>。
+        本次更新主要解决 <a href="https://github.com/Doubak/doubak-extension/issues/37">#37</a>：
+        豆瓣在发布较长广播时会将其存为个人动态（<code>/topic/&lt;id&gt;/</code>）并在时间线截断为「（全文）」，
+        但这类内容不会进入「我的日记」列表，导致此前只能抓到前半截摘要，站点导出还会误生成指向不存在日记的死链。</p>
+
+      <h2>已登录自动补全长广播，与正式日记严格分流</h2>
+      <p>在任意已登录视角（本人视角或公开登录视角，独立于默认关闭的广播回复首屏开关）下，扩展按结构识别时间线中的
+        personal topic「（全文）」截断卡片，自动抓回 <code>broadcast.item</code> 详情页与正文内嵌图，
+        并在增量与「重抓可变内容」模式下自动从历史广播列表补齐存量；匿名公开视角因豆瓣对 <code>/topic/</code> 返回 403 不发请求。</p>
+      <p>内嵌解析器升级至 0.19.0：解码 <code>full_text_url</code> 实体，核验页面作者 UID 与目标账号一致且该
+        <code>/topic/&lt;id&gt;/</code> 未归档为正式日记后，按时间重放合入完整多段正文、解包 <code>link2</code> 的行内链接与图片并集，
+        同时通过 <code>omitted_fields</code> 避免后续列表抓取制造修订乒乓。正式日记继续保留在 <code>longform.ndjson</code>，
+        站点生成器仅在本地确有长文时才输出 <code>../note/&lt;id&gt;.md</code> 链接，并为补全后的富文本长广播保留无序列表排版。</p>
+      <p>第三方回复首屏（<code>broadcast.comments_snapshot</code>）与普通 <code>/status/</code> 详情仍严格限定为本人默认关闭的原始快照，
+        不进入 Canonical、站点正文或平台导出；另同步包含 <a href="https://github.com/Doubak/doubak-extension/pull/36">#36</a> 的广播回复首屏标识导出。</p>
+
+      <h2>兼容性与发布范围</h2>
+      <p>档案格式继续为 bundle/1.5、结构化数据继续为 canonical/1.4，无需迁移旧档案；没有新增浏览器权限，
+        Firefox 最低版本仍为 142。已完成跨仓库全量自动化回归及真实长广播与 40 份全量归档（3,231 页、0 死链、0 远程图）端到端验收；
+        GitHub Release 提供 Chrome／Edge 与 Firefox 两个安装包，应用商店按各自审核进度更新。
+        详见<a href="https://github.com/Doubak/doubak-extension/blob/v1.7.2/docs/designs/done/truncated-broadcast-full-text.md">设计与验收记录</a>。</p>
+    </div>
+
+    <div class="post-nav">
+      <span></span>
+      <a href="/log/2026-11-12-v1-7-1.html">更早：v1.7.1：导出失败后，清理中转并保留原始档案 →</a>
+    </div>
+  </div>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="fine">
+      <p>豆备（Doubak）是一个独立的第三方开源工具，与豆瓣网及其运营方没有任何关系。</p>
+      <p><a href="/">返回首页</a> · <a href="/log/">开发日志</a> · <a href="https://github.com/Doubak">GitHub</a></p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
