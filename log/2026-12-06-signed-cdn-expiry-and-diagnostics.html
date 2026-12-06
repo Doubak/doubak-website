@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一张带倒计时的图片，把整场备份锁死了 —— 开发日志</title>
+<meta name="description" content="带 sa_cv / sa_ct 的 CDN 图片其实是按页面渲染时刻签发的短效链接。排队太晚触发 Tengine 403，旧版把它误判成账号风控并死锁在人工接管；同步讲清为何不做 base64 调试日志，而是把响应头和明文诊断留在档案预览里。">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/assets/logos/doubak-icon-small.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/logos/icon-180.png">
+<link rel="canonical" href="https://doubak.com/log/2026-12-06-signed-cdn-expiry-and-diagnostics.html">
+<link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <img class="brand-mark" src="/assets/logos/doubak-icon-mid.svg" width="24" height="24" alt="">
+      豆备 <span class="en">DOUBAK</span>
+    </a>
+    <nav class="site-nav">
+      <a href="/">首页</a>
+      <a href="/how/">怎么用</a>
+      <a href="https://sample.doubak.com">样张</a>
+      <a href="/log/" aria-current="page">开发日志</a>
+      <a href="https://github.com/Doubak/doubak-data-specs/blob/main/bundle/v1/SPEC.md">数据格式</a>
+      <a href="https://github.com/Doubak">GitHub</a>
+      <a class="to-douban" href="https://www.douban.com/"
+         title="网址是不是输错了？点这里去真正的豆瓣 douban.com">去豆瓣</a>
+    </nav>
+  </div>
+</header>
+
+<main class="post">
+  <div class="wrap">
+    <a class="back-link" href="/log/">← 开发日志</a>
+
+    <div class="post-head">
+      <time datetime="2026-12-06">2026-12-06</time>
+      <h1>一张带倒计时的图片，把整场备份锁死了</h1>
+      <p class="summary">带 sa_cv / sa_ct 的 CDN 图片其实是按页面渲染时刻签发的短效链接。排队太晚触发 Tengine 403，旧版把它误判成账号风控并死锁在人工接管；同步讲清为何不做 base64 调试日志，而是把响应头和明文诊断留在档案预览里。</p>
+    </div>
+
+    <div class="post-body">
+      <p><a href="https://github.com/Doubak/doubak-extension/issues/38">Issue #38</a> 报上来一个让人很无奈的死循环：
+        v1.7.2 抓到一条长广播正文内嵌图（<code>asset.longform_embed</code>），地址形如
+        <code>https://nenya3.doubanio.com/view/group_topic/l/public/…jpg?sa_cv=…&amp;sa_ct=…</code>。
+        扩展收到 <code>blocked</code> 后停机并升档退避（<code>3s → 6s → 12s → 24s</code>）；
+        用户点「继续」，队列重新去抓同一条地址，又立刻撞回 <code>blocked</code>，连「就这样收尾」都点不了。</p>
+      <p>更雪上加霜的是，报告人想去档案页「翻看捕获」里确认到底收到了什么，却根本翻不到这条媒体记录——
+        因为捕获列表为了不卡页面，只画了前 500 条，排在后面的 <code>asset.*</code> 全被截在了列表外面。</p>
+
+      <h2>sa_ct 就是页面渲染时的时间戳</h2>
+      <p>对照此前留存的真实页面样本，我们发现 URL 里的 <code>sa_ct</code> 并不是随机哈希，而是来源页面
+        <code>_GLOBAL_NAV.SSE_TIMESTAMP</code> 的十六进制表示：例如前一天抓取的页面渲染时刻是
+        <code>1796435168</code>，转成十六进制恰好就是 <code>6b136ce0</code>；<code>sa_cv</code> 则是对应的签名令牌。</p>
+      <p>为了确认过期后服务端到底返回什么，我们对自己一份已过期的实测样本 URL 发起了一次匿名只读请求
+        （附带正常浏览器会发的 <code>Referer: https://www.douban.com/</code>）。它没有跳转到登录页，也没有触发风控验证，
+        而是由 CDN 边缘节点直接返回了精确 238 字节的 <code>HTTP 403 Forbidden</code>（<code>text/html</code>），
+        响应头把死因写得清清楚楚：</p>
+      <pre><code>Server: Tengine
+X-Tengine-Error: denied by req auth: expired timestamp</code></pre>
+      <p>这和之前处理过的影评权限拒绝一样，属于<strong>单个资源的访问拒绝</strong>，不是账号级限流，也不是登录失效。
+        但继续重试一条已经过期的签名链接，永远只会拿到同一个 403。</p>
+
+      <h2>只改判定不够，只改优先级也不够</h2>
+      <p>确认是签名过期后，第一个直觉问题不是「怎么忽略 403」，而是<strong>为什么抓它的时候签名已经过期了</strong>。</p>
+      <p>顺着调度队列往回查，根因很快浮出水面：详情页内嵌图（<code>asset.longform_embed</code>）原先的优先级排在大量详情页与广播附图之后。
+        在一次几十上百页的抓取里，详情页早早抓完把带 <code>sa_ct</code> 的图片地址塞进队列，等队列慢悠悠轮到这张图时，
+        可能已经过了几十分钟甚至几个小时——那张本来能抓下来的图，是硬生生在本地队列里排到过期的。</p>
+      <p>因此这次修复必须两层配合：</p>
+      <ul>
+        <li><strong>治本（即时调度）</strong>：只要检测到带 <code>sa_cv</code> / <code>sa_ct</code> 时效签名的媒体链接，
+          就通过 <code>assetPriority()</code> 将其调度优先级抬到 <code>P19</code>——严格排在 <code>broadcast.timeline</code>（<code>10</code>）之后、
+          绝不抢占高时效广播列表，但紧随来源详情页（<code>21</code>／<code>25</code>／<code>27</code>）且先于海量无签名附图（<code>30</code>）立刻拉取。
+          在线派生、存量补抓和冷恢复三条路径全部覆盖，普通无签名图片维持原优先级不变。</li>
+        <li><strong>兜底（精准降级为 <code>denied</code>）</strong>：即便立刻抓取，只要中途遇到暂停、合盖休眠、崩溃离线重派生，
+          或升级接续旧版已卡死的断点，签名依然可能过期。复用 <code>bundle/1.5</code> 已有的 <code>denied</code> 判定：
+          原样保存 403 响应并记为单条叶子缺口，不升档退避、不触发人工停机、不污染本地图片索引，其余抓取照常完成并允许带缺口收尾。</li>
+      </ul>
+
+      <h2>为什么不能写死图片域名</h2>
+      <p>处理这类问题最容易偷懒的做法，是判断 <code>host === 'nenya3.doubanio.com'</code>。
+        但豆瓣图床子域经常轮换（已经见过 <code>nenya</code>、<code>nenya3</code>，未来甚至可能换到非 <code>doubanio.com</code> 的第三方 CDN 域名），
+        把域名写死等于埋下一颗静默失效的雷。</p>
+      <p>反过来，把所有 403 一律当成 <code>denied</code> 更危险——万一风控页或登录跳转恰好也返回 403，就会把真正需要立刻停机的安全信号吞掉。</p>
+      <p>最终的判断边界是<strong>反向排除主站与风控域，同时收紧正向模板证据</strong>：</p>
+      <ul>
+        <li>URL 必须是 <code>https:</code> 且携带格式合法的 <code>sa_cv</code> 与十六进制 <code>sa_ct</code>；</li>
+        <li>不绑定任何具体图片 CDN 域名，但明确排除 <code>douban.com</code> 与全部 <code>*.douban.com</code>（含尾点 FQDN 形式），
+          确保重定向到 <code>sec.douban.com</code> 或登录域的请求绝不被当作签名 CDN 资产；</li>
+        <li>响应必须同时满足 <code>HTTP 403</code>、<code>text/html</code>、非 PoW 挑战页、剥离脚本和注释后不含任何登录／验证码／异常访问文案，
+          并命中 Tengine 403 的三段正向模板（标题或 <code>&lt;h1&gt;</code> 的 <code>403 Forbidden</code>、权限拒绝句与 <code>Powered by Tengine</code>）。</li>
+      </ul>
+      <p>无签名普通图床的 403、HTTP 418、HTTP 429、验证码及登录页继续严格停机。顺手也补齐了 <code>extractEmbeddedImages()</code> 对
+        <code>&amp;amp;</code> 实体的解码，避免带转义查询参数的签名链接在请求前就被截断。</p>
+
+      <h2>为什么不做 base64 调试日志，而是把诊断留在档案预览里</h2>
+      <p>排查过程中也讨论过另一个想法：能不能加一个 debug 开关，把每次 <code>blocked</code> 的完整响应做 base64 编码直接塞进日志，方便复制反馈？</p>
+      <p>仔细权衡后我们否掉了这个方案，原因有三点：</p>
+      <ol>
+        <li><strong>数据早就存过一遍了</strong>：每条失败响应的过滤后响应头和完整响应体，本来就已经落盘在 WARC 里，再塞进单键 IndexedDB 日志只是重复占空间、拖慢写入，也撑爆 Issue 评论长度。</li>
+        <li><strong>base64 会掩盖敏感信息</strong>：豆瓣不少错误页依然挂着导航栏脚本，里面含有用户名、数字 UID 甚至令牌片段。明文粘贴前用户能肉眼检查并脱敏；编成一坨看不懂的 base64，反而极易在不知情的情况下把隐私信息原封不动发到公开论坛。</li>
+        <li><strong>真正卡住排查的不是没存，而是点不开、看不全</strong>：超过前 500 条的失败记录此前在「翻看捕获」里根本点不到，预览区也没把 WARC 里保存的响应头摆出来。</li>
+      </ol>
+      <p>因此最终无需新增任何 debug 开关，只做三处克制但顺手的改进：档案页「没能正常抓到」与「已经没有了」折叠清单里的每一行都可以直接点击，
+        不受前 500 条列表截断限制，自动展开「翻看捕获」并读取该条 WARC 记录；非 <code>ok</code> 预览补充展示保存的过滤后响应头
+        （比如 <code>X-Tengine-Error</code>）和「复制单条诊断（请先检查脱敏）」明文按钮（剪贴板受限时退回文本框）；
+        稀疏日志中的非 <code>ok</code> 捕获条目也附带上 <code>HTTP 状态码</code> 与截断后的判定理由，而正常 <code>ok</code> 抓取日志保持原有精简结构。</p>
+
+      <h2>验证与交付</h2>
+      <p>实测抓回的 238 字节真实 Tengine 403 响应体与诊断头已直接写进
+        <a href="https://github.com/Doubak/doubak-extension/blob/v1.7.3/test/signed-asset-denied.test.js">专项回归测试</a>（13 项），
+        覆盖未来更换 CDN 域名、12 类风控负向守卫、<code>&amp;amp;</code> 解码、P19 紧随详情页抓取、不降速与带缺口收尾、崩溃窗口恢复、
+        v1.7.2 已卡在 <code>blocked</code> 断点上的升级解卡，以及下游解析器与图片索引不污染校验；日志与档案页诊断预览亦补齐单测。</p>
+      <p>改动已随 <a href="https://github.com/Doubak/doubak-extension/releases/tag/v1.7.3">v1.7.3</a> 发布，
+        并同步至导入适配器（<a href="https://github.com/Doubak/doubak-extension/commit/98a0b1f">扩展修复</a>、
+        <a href="https://github.com/Doubak/doubak-extension/commit/c560420">v1.7.3 发布</a>、
+        <a href="https://github.com/Doubak/doubak-import-adapters/commit/80ec316">导入器同步</a>），
+        跨仓库 CI 与双端打包检查均已通过。本轮除对过期签名 URL 做过一次真实网络只读复核外，其余验证均在离线自动化套件中完成，
+        Chrome / Firefox 实机点按与在线长跑复测以自动化与升级反馈为准。</p>
+    </div>
+
+    <div class="post-nav">
+      <a href="/log/2026-12-06-v1-7-3.html">← 更新：v1.7.3：时效签名图片即时调度、Tengine 403 降级与诊断预览修复</a>
+      <a href="/log/2026-12-05-v1-7-2.html">更早：v1.7.2：截断长广播全文抓取与站点渲染修复 →</a>
+    </div>
+  </div>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="fine">
+      <p>豆备（Doubak）是一个独立的第三方开源工具，与豆瓣网及其运营方没有任何关系。</p>
+      <p><a href="/">返回首页</a> · <a href="/log/">开发日志</a> · <a href="https://github.com/Doubak">GitHub</a></p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

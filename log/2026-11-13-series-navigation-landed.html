@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从设计调查到离线导航：同系列作品落地与 v2 并集简化 —— 开发日志</title>
+<meta name="description" content="接续 10 月 26 日的系列导航调查：canonical/1.4 与解析器 0.18.0 在不执行脚本的前提下提取历史档案里的同系列目录，站内链接只指向实际生成的作品页；v2 根据 4,289 条真实样本修正了「含本作」完整计数，并将多段展示收口为统一并集。">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/assets/logos/doubak-icon-small.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/logos/icon-180.png">
+<link rel="canonical" href="https://doubak.com/log/2026-11-13-series-navigation-landed.html">
+<link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <img class="brand-mark" src="/assets/logos/doubak-icon-mid.svg" width="24" height="24" alt="">
+      豆备 <span class="en">DOUBAK</span>
+    </a>
+    <nav class="site-nav">
+      <a href="/">首页</a>
+      <a href="/how/">怎么用</a>
+      <a href="https://sample.doubak.com">样张</a>
+      <a href="/log/" aria-current="page">开发日志</a>
+      <a href="https://github.com/Doubak/doubak-data-specs/blob/main/bundle/v1/SPEC.md">数据格式</a>
+      <a href="https://github.com/Doubak">GitHub</a>
+      <a class="to-douban" href="https://www.douban.com/"
+         title="网址是不是输错了？点这里去真正的豆瓣 douban.com">去豆瓣</a>
+    </nav>
+  </div>
+</header>
+
+<main class="post">
+  <div class="wrap">
+    <a class="back-link" href="/log/">← 开发日志</a>
+
+    <div class="post-head">
+      <time datetime="2026-11-13">2026-11-13</time>
+      <h1>从设计调查到离线导航：同系列作品落地与 v2 并集简化</h1>
+      <p class="summary">接续 10 月 26 日的系列导航调查：canonical/1.4 与解析器 0.18.0 在不执行脚本的前提下提取历史档案里的同系列目录，站内链接只指向实际生成的作品页；v2 根据 4,289 条真实样本修正了「含本作」完整计数，并将多段展示收口为统一并集。</p>
+    </div>
+
+    <div class="post-body">
+      <p><a href="/log/2026-10-26-series-evidence-before-navigation.html">10 月 26 日那篇调查</a>
+        停在设计阶段：我们从空的 <code>#series-items</code> 占位节点一路追到页尾脚本里的
+        <code>_CONFIG.SERIES_OTHER_SUBJECTS</code>，把 9 份公开配置片段和证据边界先钉了下来。
+        到 11 月 13 日，这套机制正式跨规格（<code>canonical/1.4</code>）、解析器（<code>0.18.0</code>）、站点生成器、
+        浏览器扩展与样张站全链路落地，并在拿到真实归档的渲染效果后，当天就推进到了更克制的 v2 版本。</p>
+
+      <h2>不执行脚本提取数组，按真实捕获时间重放</h2>
+      <p>落地第一件事是守住安全底线：解析器绝不执行归档 HTML 里的任何脚本，只用受限词法扫描读取
+        <code>_CONFIG</code> 中的字面量数组，同时挡掉脚本注释、字符串、HTML 注释、<code>&lt;template&gt;</code>、
+        JSON-LD 里的假配置以及主体 ID 不符的片段。截断或冲突的配置记入诊断，但不清空此前已经存在的系列记录。</p>
+      <p>随之要改的是解析器对作品详情的时间处理。原先 <code>parse.js</code> 会把所有详情补丁合并覆盖成一份再贴到标记上，
+        无法表达目录关系随时间变化的过程。重构后，<code>info</code>、<code>aliases</code> 与新增的
+        <code>fields.series</code> 均按捕获时间、档案与补丁种类确定性重放，并用独立的 <code>omitted_fields</code>
+        区分「页面未提供该字段」和「明确没有系列」；补丁字段与 URL 同时脱离原 HTML 的子串底层内存引用，
+        实测 70 个 3 MiB 页面在 128 MiB Node 堆上限内平稳通过。</p>
+      <p>拿 24 份本地真实档案（2,955 部作品）做回归对拍：排除版本号后，2,955 条标记、3,413 条广播、5 篇长文、
+        6 个豆列与 1 份 profile 的序列化摘要与旧版分毫不差；2,103 部作品新获得了系列观测，0 条提取异常，
+        而且无需重新抓取豆瓣——旧档案里的原始 WARC 字节本来就把这些数据留了下来。</p>
+
+      <h2>v2 调整：「含本作」完整度与展示层的收口</h2>
+      <p>第一版跑完真实样张后，两处实测反馈立刻促成了同一天的 v2 修正：</p>
+      <ul>
+        <li><strong>修正完整度判据</strong>：实测全部 4,289 条非空 <code>embedded_config</code>
+          都满足 <code>items.length + 1 === claimed_total</code>——豆瓣标示的系列总数本身包含当前作品。
+          相应地在规范与提取器中将满足该条件且无诊断的非空快照标为 <code>complete</code>，不再把本已齐全的列表一律标成残缺。</li>
+        <li><strong>把三块拆碎的提示收成一栏并集</strong>：第一版在作品页里分别列了「当前列表」「观测变化摘要」和
+          「其他作品页中的关联」，读起来反而让人困惑。v2 保持底层 <code>subjects.ndjson</code> 逐次快照与来源时间原样不动、
+          依然<strong>绝不做 A→B→C 的传递闭包</strong>，只在页面「同系列作品」一栏直接合并自身有效历史快照与直接关联页的并集
+          （同一 Douban ID 取最新版本），已收录作品提供本地相对链接，未收录条目标注「本档案未收录」且不凭空造假标记。</li>
+      </ul>
+      <p>站点端验收时还顺手修掉了一个 Hugo 路径暗坑：在开启 <code>relativeURLs</code> 且存在分页或子路径部署时，
+        渲染钩子此前会在分页视图下拼出重复路径，现已修正并补齐根路径与子路径链接全量核验，断网离线浏览 0 死链、0 新增远程资源。</p>
+
+      <h2>同期站点细节打磨与明确保留的边界</h2>
+      <p>同一周站点生成器与扩展内嵌导出还完成了两项体验收尾：一是个人头像 Favicon 改用与官网同源的双豆透明角标，
+        修复了透明边缘锯齿并让触摸图标铺满画布；二是把 <a href="https://github.com/Doubak/doubak-extension/pull/36">#36</a>
+        的广播回复首屏提示（仅显示「N+ 条回复」与原页外链，仍绝不导出任何第三方回复正文）挪到广播底部，并在广播页增加「全部 / 有回复」筛选。</p>
+      <p>设计上的几条边界继续保留不变：不建立容易因误边污染的全局 <code>series_id</code>，不合并各季的评分与短评，
+        不改变 <code>movie/&lt;id&gt;.md</code> 永久路径，也不递归去抓未收藏的系列成员；因为尚未拿到真实的静态栏目
+        <code>rendered_section</code> HTML 样本，静态模板提取暂不猜测发布，Enricher 外部关系整合亦留待后续阶段。</p>
+      <p>完整验收矩阵与实现记录见
+        <a href="https://github.com/Doubak/doubak-extension/blob/main/docs/designs/done/subject-series-and-site-navigation.md#12-第一版实施与验收2026-11-13">同系列作品归档与站内导航 §12</a>
+        （规范 <a href="https://github.com/Doubak/doubak-data-specs/commit/54c0704">54c0704</a>／<a href="https://github.com/Doubak/doubak-data-specs/commit/4485ae7">4485ae7</a>，
+        解析器 <a href="https://github.com/Doubak/doubak-data-parser/commit/c7820c2">c7820c2</a>／<a href="https://github.com/Doubak/doubak-data-parser/commit/23cbcef">23cbcef</a>，
+        站点生成器 <a href="https://github.com/Doubak/doubak-site-generator/commit/59a494f">59a494f</a>／<a href="https://github.com/Doubak/doubak-site-generator/commit/47dd8b2">47dd8b2</a>，
+        扩展同步 <a href="https://github.com/Doubak/doubak-extension/commit/3722d9b">3722d9b</a>）。</p>
+    </div>
+
+    <div class="post-nav">
+      <a href="/log/2026-12-05-truncated-personal-topic-broadcasts.html">← 更新：不在「我的日记」里的长广播：/topic/ 全文补全、死链与防修订乒乓</a>
+      <a href="/log/2026-11-12-v1-7-1.html">更早：v1.7.1：导出失败后，清理中转并保留原始档案 →</a>
+    </div>
+  </div>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="fine">
+      <p>豆备（Doubak）是一个独立的第三方开源工具，与豆瓣网及其运营方没有任何关系。</p>
+      <p><a href="/">返回首页</a> · <a href="/log/">开发日志</a> · <a href="https://github.com/Doubak">GitHub</a></p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -430,7 +430,7 @@ npm run deploy -- &lt;canonical 目录&gt; &lt;bundle 目录&gt; &lt;仓库目�
 
     <p>
       站名默认使用账号昵称，缺失时回退到用户名或 UID；可用 <code>--site-title</code> 覆盖。
-      topic 广播的独立标题会显示并进入搜索。仓库 main 已支持目标头像归档；Markdown 包含本地头像，Hugo 离线生成 favicon 和页眉图。
+      topic 广播的独立标题会显示并进入搜索。扩展与站点生成器已支持目标头像归档；Markdown 包含本地头像，Hugo 离线生成 favicon 和页眉图。
       旧档案缺图时使用文字站名，不联网补图；主页 HTML 中的链接不等于已保存头像文件。
     </p>
 
@@ -594,8 +594,13 @@ npm run deploy -- &lt;canonical 目录&gt; &lt;bundle 目录&gt; &lt;仓库目�
   <div class="wrap">
     <h2>出了问题</h2>
     <p>
-      各子项目均开放 GitHub Issue 进行问题追踪。提交反馈时，请完整附上终端输出的<strong>执行报告日志</strong>——
-      其中包含的统计指标与精确错误堆栈对于定位根因至关重要。
+      各子项目均开放 GitHub Issue 进行问题追踪。提交反馈前请自行检查并脱敏 URL、用户名与个人内容：
+    </p>
+    <ul>
+      <li><strong>浏览器扩展</strong>：在面板的「日志」页点击「复制日志」附上停机前后的记录（非正常捕获已自带 HTTP 状态码与简短原因）；若某条条目抓取失败，可在「档案」页展开「没能正常抓到」，直接点击该行查看 WARC 保存的原始响应与响应头，并使用「复制单条诊断（请先检查脱敏）」附上明文线索。</li>
+      <li><strong>命令行工具</strong>：请完整附上终端输出的<strong>执行报告日志</strong>，其中包含的统计指标与精确错误堆栈对于定位根因至关重要。</li>
+    </ul>
+    <p>
       完整仓库列表请参见 <a href="https://github.com/Doubak">github.com/Doubak</a>。
     </p>
   </div>

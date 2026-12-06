@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>不在「我的日记」里的长广播：/topic/ 全文补全、死链与防修订乒乓 —— 开发日志</title>
+<meta name="description" content="豆瓣把较长广播存为个人动态 /topic/<id>/，却不放进日记列表。从 #37 脱敏样本出发，拆解如何与正式日记分流、不执行脚本解析多行作者配置、用 omitted_fields 消除修订乒乓，以及 40 份真实档案的离线验收。">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/assets/logos/doubak-icon-small.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/logos/icon-180.png">
+<link rel="canonical" href="https://doubak.com/log/2026-12-05-truncated-personal-topic-broadcasts.html">
+<link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <img class="brand-mark" src="/assets/logos/doubak-icon-mid.svg" width="24" height="24" alt="">
+      豆备 <span class="en">DOUBAK</span>
+    </a>
+    <nav class="site-nav">
+      <a href="/">首页</a>
+      <a href="/how/">怎么用</a>
+      <a href="https://sample.doubak.com">样张</a>
+      <a href="/log/" aria-current="page">开发日志</a>
+      <a href="https://github.com/Doubak/doubak-data-specs/blob/main/bundle/v1/SPEC.md">数据格式</a>
+      <a href="https://github.com/Doubak">GitHub</a>
+      <a class="to-douban" href="https://www.douban.com/"
+         title="网址是不是输错了？点这里去真正的豆瓣 douban.com">去豆瓣</a>
+    </nav>
+  </div>
+</header>
+
+<main class="post">
+  <div class="wrap">
+    <a class="back-link" href="/log/">← 开发日志</a>
+
+    <div class="post-head">
+      <time datetime="2026-12-05">2026-12-05</time>
+      <h1>不在「我的日记」里的长广播：/topic/ 全文补全、死链与防修订乒乓</h1>
+      <p class="summary">豆瓣把较长广播存为个人动态 /topic/&lt;id&gt;/，却不放进日记列表。从 #37 脱敏样本出发，拆解如何与正式日记分流、不执行脚本解析多行作者配置、用 omitted_fields 消除修订乒乓，以及 40 份真实档案的离线验收。</p>
+    </div>
+
+    <div class="post-body">
+      <p>在早期的归档样本里，时间线上带「（全文）」链接的卡片指向独立日记，由日记路线统一收录。
+        但 <a href="https://github.com/Doubak/doubak-extension/issues/37">Issue #37</a> 带来的脱敏样本暴露了豆瓣的另一种做法：
+        发一条稍长的无标题广播，豆瓣会把它存成个人动态（<code>https://www.douban.com/topic/&lt;id&gt;/</code>），
+        在时间线上截断并挂一个「（全文）」链接，<strong>却不会把它放进「我的日记」列表</strong>。</p>
+      <p>这一下捅出了三个连锁缺口：日记路线抓不到它；如果这条广播刚好 0 回复，连此前可选的广播回复快照也不会去抓它；
+        而站点生成器又只按 <code>/topic/&lt;id&gt;/</code> 的网址形状硬拼出一个 <code>../note/&lt;id&gt;.md</code> 链接，
+        最终在静态站里留下指向不存在文件的死链。</p>
+
+      <h2>先分清正式日记，再谈全文补全</h2>
+      <p>解决这件事首先要守住三条边界，不能为了补全长广播把正式日记和第三方回复搅成一锅粥：</p>
+      <ul>
+        <li><strong>独立于「保存广播回复首屏」开关</strong>：截断长广播的完整正文属于用户自己的内容，
+          不是第三方讨论。因此无论本人视角还是公开登录视角，只要处于已登录状态，扩展都会自动抓取这类
+          <code>broadcast.item</code> 详情页及其 <code>.rich-content</code> 内嵌图；
+          若同时开启了回复首屏开关，同键去重只抓一次。匿名公开视角因豆瓣对 <code>/topic/&lt;id&gt;/</code> 返回 403，
+          不注册路线也不发请求。</li>
+        <li><strong>与正式日记严格分流</strong>：时间线卡片上正式日记带有 <code>data-atypecn="日记"</code>，
+          而个人动态是 <code>data-atypecn="动态" data-subtype="personal"</code>。抓取侧跳过日记卡片及已排入 <code>note.item</code> 的 ID；
+          解析侧更稳一层——等全集 <code>longform.ndjson</code> 构建完毕后再决定是否合并 <code>broadcast.item</code>，
+          只要 <code>longform</code> 里已有对应的 <code>note:&lt;id&gt;</code>，广播就保持截断摘要加有效本地长文链接，
+          绝不把数千字日记硬塞进广播月归档页。</li>
+        <li><strong>站点先查表再出链</strong>：站点生成器现在必须确认本地 <code>longform.ndjson</code> 确有对应长文，
+          才输出 <code>../note/&lt;id&gt;.md</code>；已经由详情页补全的广播则直接展示完整多段正文、行内链接与本地图片，
+          一并进入离线全文搜索索引。</li>
+      </ul>
+
+      <h2>不执行脚本，靠纯数据配平核对作者</h2>
+      <p>脱敏样本还挡掉了一个隐蔽的坑。公开登录视角去抓别人的 <code>/topic/&lt;id&gt;/</code> 时，
+        页面里 <code>_COMMENTS_CONFIG</code> 同时写着 <code>'user'</code>（当前登录的操作者）与 <code>'author'</code>（真正的作者），
+        而且真实页面中的 JSON 对象可以跨越多行缩进。用单行正则去匹配会漏掉真实样本，而只看 <code>user.id</code> 又会把别人的动态算到操作者头上。</p>
+      <p>扩展分类器与解析器（0.19.0）统一改为纯文本括号配平读取配置字面量：绝不执行归档中的任何脚本，严格核对
+        <code>author.id</code> 与目标账号一致且 <code>target.id</code> 吻合才予采信。
+        排查时还顺手修掉了一个历史细节：<code>fullTextUrl()</code> 原先未解码 HTML 实体，导致
+        <code>&amp;amp;_dtcc=1</code> 曾原样残留在 <code>full_text_url</code> 里。</p>
+
+      <h2>用 omitted_fields 拦住「修订乒乓」</h2>
+      <p>把详情页正文并进广播模型后，最棘手的是多份档案合并时的版本历史。
+        设想一下真实使用场景：第一次抓取列表页看到截断摘要（<code>text_truncated: true</code>），随后详情页补全了完整正文
+        （<code>text_truncated: false</code>）；一周后做增量抓取，列表页又把同一条截断卡片扫了一遍。
+        如果解析器机械按最新捕获覆盖字段，这条明明没编辑过的广播就会在「截断 → 全文 → 截断 → 全文」之间来回生成假修订。</p>
+      <p>在 <code>canonical/1.4</code> 规范下，解法很直接：所有 <code>broadcast.timeline</code> 与经核验的
+        <code>broadcast.item</code> 补丁统一按观测时间确定性重放；当已补全全文的广播再次遇到列表页截断卡片时，
+        解析器将 <code>text</code>、<code>text_parts</code>、<code>text_truncated</code>（以及详情补充了额外图片时的 <code>images</code>）
+        声明进 <code>omitted_fields</code>，继承已有全文并只追加一次观测记录，不再制造乒乓修订。
+        而用户真的编辑过个人动态并选择「重抓可变内容」时，新版 <code>broadcast.item</code> 仍会如实记下新的修订版本。
+        同时解析器绝不由孤儿详情页凭空创建无 <code>data-sid</code> 的广播，也不让普通 <code>/status/</code> 详情或第三方回复首屏进入 Canonical。</p>
+
+      <h2>一次真实长广播与 40 份档案的端到端验收</h2>
+      <p>2026 年 12 月 5 日，我们用本人真实豆瓣账号发了一条会触发「（全文）」截断的无标题长广播
+        （4 段正文、1 个 <code>link2</code> 站外链接、4 项无序列表、2 张配图、0 回复，确认不入「我的日记」），
+        执行真实增量抓取后连同全部 40 份历史档案（共 857 MB、31,330 条捕获）走完了整条离线链路：</p>
+      <ul>
+        <li>扩展自动派生 <code>broadcast.item</code> 与配图，0 回复未触发回复首屏请求，产出的档案通过 <code>bundle/v1/validate.py</code>；</li>
+        <li>解析器 0.19.0 完整解析出 3,491 条广播与 6 篇长文，9 个 NDJSON 文件全部通过 <code>canonical/v1/validate.py</code>（0 不合规），模拟追加二次列表观测后修订数稳定为 2 条、无乒乓，且与输入顺序无关；</li>
+        <li>站点生成器产出的 3,231 个页面、3,146 张本地图片与 5,318 条搜索索引中，3,230 份 Markdown 做到 <strong>0 死链、0 残留远程豆瓣图片 URL</strong>，站内搜索直接命中后半段正文暗号。</li>
+      </ul>
+      <p>这次实测还现场抓出一个单靠单测想不到的渲染细节：站点生成器原先对广播正文一律关闭
+        <code>preserveListMarkers</code>，结果长广播里的无序列表被转义成 <code>\- </code>，在 CommonMark 里全压成了一整段。
+        随后我们仅为经详情页补全的富文本长广播开启无序列表标记保留（普通纯文本广播照旧原样转义），并重新验证了整站渲染。</p>
+      <p>以上变更跨越规范、解析器、站点生成器与扩展四个仓库，均已纳入
+        <a href="https://github.com/Doubak/doubak-extension/releases/tag/v1.7.2">v1.7.2</a> 发布
+        （<a href="https://github.com/Doubak/doubak-extension/blob/v1.7.2/docs/designs/done/truncated-broadcast-full-text.md">完整设计与实测记录</a>）。
+        公开登录／匿名视角的真实浏览器在线复测及编辑后重抓仍以自动化测试覆盖为主。</p>
+    </div>
+
+    <div class="post-nav">
+      <a href="/log/2026-12-05-v1-7-2.html">← 更新：v1.7.2：截断长广播全文抓取与站点渲染修复</a>
+      <a href="/log/2026-11-13-series-navigation-landed.html">更早：从设计调查到离线导航：同系列作品落地与 v2 并集简化 →</a>
+    </div>
+  </div>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="fine">
+      <p>豆备（Doubak）是一个独立的第三方开源工具，与豆瓣网及其运营方没有任何关系。</p>
+      <p><a href="/">返回首页</a> · <a href="/log/">开发日志</a> · <a href="https://github.com/Doubak">GitHub</a></p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
