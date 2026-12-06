@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>v1.7.3：时效签名图片即时调度、Tengine 403 降级与诊断预览修复 —— 开发日志</title>
+<meta name="description" content="优先抓取带时效签名（sa_cv/sa_ct）的 CDN 图片避免排队过期，将签名过期的 Tengine 403 降级为单条缺口而非风控停机，并支持突破 500 条截断预览异常响应头与复制明文诊断。">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/assets/logos/doubak-icon-small.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/logos/icon-180.png">
+<link rel="canonical" href="https://doubak.com/log/2026-12-06-v1-7-3.html">
+<link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <img class="brand-mark" src="/assets/logos/doubak-icon-mid.svg" width="24" height="24" alt="">
+      豆备 <span class="en">DOUBAK</span>
+    </a>
+    <nav class="site-nav">
+      <a href="/">首页</a>
+      <a href="/how/">怎么用</a>
+      <a href="https://sample.doubak.com">样张</a>
+      <a href="/log/" aria-current="page">开发日志</a>
+      <a href="https://github.com/Doubak/doubak-data-specs/blob/main/bundle/v1/SPEC.md">数据格式</a>
+      <a href="https://github.com/Doubak">GitHub</a>
+      <a class="to-douban" href="https://www.douban.com/"
+         title="网址是不是输错了？点这里去真正的豆瓣 douban.com">去豆瓣</a>
+    </nav>
+  </div>
+</header>
+
+<main class="post">
+  <div class="wrap">
+    <a class="back-link" href="/log/">← 开发日志</a>
+
+    <div class="post-head">
+      <time datetime="2026-12-06">2026-12-06</time>
+      <h1>v1.7.3：时效签名图片即时调度、Tengine 403 降级与诊断预览修复</h1>
+      <p class="summary">优先抓取带时效签名（sa_cv/sa_ct）的 CDN 图片避免排队过期，将签名过期的 Tengine 403 降级为单条缺口而非风控停机，并支持突破 500 条截断预览异常响应头与复制明文诊断。</p>
+    </div>
+
+    <div class="post-body">
+      <p><a href="https://github.com/Doubak/doubak-extension/releases/tag/v1.7.3">v1.7.3 已发布到 GitHub Release</a>。
+        本次更新主要解决 <a href="https://github.com/Doubak/doubak-extension/issues/38">#38</a>：
+        豆瓣对部分内嵌图片下发带 <code>sa_cv</code> / <code>sa_ct</code> 时效签名的 CDN 链接（<code>sa_ct</code> 为页面渲染时的十六进制 Unix 时间戳），
+        签名过期后边缘节点 Tengine 会返回 <code>HTTP 403 Forbidden</code>（响应头附带 <code>X-Tengine-Error: denied by req auth: expired timestamp</code>）。
+        旧版既在长队列里延后抓取这些图片，又将所有图片 403 一律判为账号级 <code>blocked</code>，导致反复退避降速并卡死在人工接管停机状态。</p>
+
+      <h2>即时优先抓取 + 不绑定特定域名的精确降级</h2>
+      <p>新版本在检测到带 <code>sa_cv</code> / <code>sa_ct</code> 签名的 HTTPS 媒体链接后，会紧随来源详情页立即抓取（覆盖在线派生、存量补抓与冷恢复），
+        大幅降低在长队列中等待过期的概率；判定逻辑不写死具体图片 CDN 域名，同时严格排除 <code>douban.com</code> 及 <code>*.douban.com</code>，
+        避免未来更换图床域名时失效，也绝不把重定向到风控或登录域的响应误判为普通拒绝。</p>
+      <p>对于确因暂停、离线恢复或上游过期而返回 Tengine 403 的签名图片，扩展现在将其归类为单条 <code>denied</code> 叶子缺口，
+        不再触发账号级退避降速或整场停机，其余任务照常完成并可带缺口收尾；所有无签名 403、HTTP 418、HTTP 429、验证码与登录页仍严格保持原有的风控停机保护。
+        旧版 v1.7.2 已卡在 <code>blocked</code> 断点的任务，升级后直接点一次「继续」即可自动解卡并跑完剩余队列。</p>
+
+      <h2>突破 500 条截断预览与明文诊断</h2>
+      <p>档案页「没能正常抓到」与「已经没有了」折叠清单现在支持直接点击任意一行，自动展开「翻看捕获」并读取该条目的原始 WARC 响应，
+        不再受列表前 500 条截断限制。非 <code>ok</code> 捕获预览补充显示 HTTP 状态、备注、WARC 过滤后响应头以及「复制单条诊断（请先检查脱敏）」明文按钮；
+        事件日志中的非 <code>ok</code> 捕获条目也会直接记录 HTTP 状态码与简短判定依据。</p>
+
+      <h2>兼容性与发布范围</h2>
+      <p>档案格式继续为 bundle/1.5、结构化数据继续为 canonical/1.4，无需迁移旧档案，没有新增浏览器权限，Firefox 最低版本仍为 142。
+        GitHub Release 提供 Chrome／Edge 与 Firefox 两个安装包，应用商店按各自审核进度更新。
+        完整说明见 <a href="https://github.com/Doubak/doubak-extension/blob/v1.7.3/docs/releases/v1.7.3.md">v1.7.3 发布说明</a>。</p>
+    </div>
+
+    <div class="post-nav">
+      <span></span>
+      <a href="/log/2026-12-05-v1-7-2.html">更早：v1.7.2：截断长广播全文抓取与站点渲染修复 →</a>
+    </div>
+  </div>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="fine">
+      <p>豆备（Doubak）是一个独立的第三方开源工具，与豆瓣网及其运营方没有任何关系。</p>
+      <p><a href="/">返回首页</a> · <a href="/log/">开发日志</a> · <a href="https://github.com/Doubak">GitHub</a></p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
